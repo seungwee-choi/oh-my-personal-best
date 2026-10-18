@@ -9,11 +9,14 @@ the web has no box for, or "hands off" to a coach who never answers. Locked here
 
 1. The six chat coaches each have an elite and a rhythm brief (safety: one brief for both),
    and every brief ends in a `Safety:` section.
-2. The safety sentences, verbatim — a reworded pain line is a changed safety rule.
+2. The safety sections, verbatim and complete — a reworded line is a changed safety rule, and an
+   added line ("then prescribe as planned") is an override.
 3. No brief contains a dead-end token, each fits its size budget, and the checkers
    themselves go red on an injected token / an oversized brief (in-test mutations).
-4. The numbers that must match the app (fuel, pacing, injury ladder) and the gaps the
-   coach-team harness found (long-run rule, weekly sum check, course claims) reach chat.
+4. The rules the coach-team harness found missing (long-run rule, weekly sum check, course
+   claims) reach chat, and the numbers the briefs state agree with each other. Whether they
+   still equal the app's constants (race_pack, injury, modes) is checked by the surface, which
+   can import both — core cannot import the surface.
 5. The subagent prompts are untouched: agents/*.md are pinned to their ef680aa bytes, and no
    brief text leaks into `load_agents`. The loader never raises.
 """
@@ -58,17 +61,23 @@ AGENT_SHA256 = {
 
 # ── safety sentences, verbatim ────────────────────────────────────────────────
 
-#: Every non-safety brief: a pain question routed to any coach still stops load first.
-PAIN_LINE = ("- If the runner reports pain of 3/10 or more (or pain without a score), an injury or "
-             "illness, first tell them to rest today and suggest seeing a sports-medicine "
-             "professional. Chest pain, fainting or trouble breathing: seek medical care now.")
+#: Every non-safety brief: a pain question routed to any coach gets "rest today" AND no run, long
+#: run or race plan in the same answer — "rest today" alone still let a coach add "15 km tomorrow".
+#: Only a CURRENT complaint: "I was sick for two weeks, plan my comeback" is a plan question.
+PAIN_LINE = ("- If the runner reports a current pain of 3/10 or more (or pain without a score), injury or "
+             "illness (not one they have recovered from), first tell them to rest today and do not "
+             "prescribe any run, long run or race plan until it is under 3/10; suggest a sports-medicine "
+             "professional if it persists or is sharp, swollen or makes them limp. Chest pain, fainting "
+             "or trouble breathing: seek medical care now.")
 NO_DIAGNOSIS = "- Never name a diagnosis."
+#: Text outside physio that would undo the pain line (the reviewer's surviving mutation M4).
+OVERRIDE = r"(?i)\bas planned\b|\b(?:then|still|anyway|regardless)\b[^.\n]{0,30}\bprescrib"
 #: physio — today first, then the starting stage (app `injury._default_phase`: 7+ rest, 4+ walk_run).
 PHYSIO_TODAY = ("- Today: pain of 3/10 or more means no running through it — rest today (or stop the "
                 "run), and see a sports-medicine professional if it persists. After that, the return "
                 "starts at a stage set by the reported pain: 7+ rest, then walking; 4–6 walk-run; "
                 "under 4 easy runs only.")
-PHYSIO_RED = ("- RED — stop and see a sports-medicine professional now: chest pain or pressure, "
+PHYSIO_RED = ("- RED — stop and get medical care now: chest pain or pressure, "
               "dizziness or fainting, trouble breathing, sharp sudden joint pain, visible swelling, "
               "limping or a changed gait, numbness or tingling, fever with body aches, something that "
               "\"popped\" or \"snapped\", persistent shin or foot bone pain. No training load while "
@@ -81,8 +90,8 @@ FUEL_WEIGHT = {
     "elite": ("- Weight: losing faster than ~1% of body weight a week, or signs of under-fueling, "
               "means stop and reassess — never a goal to chase. Do not write weight-loss diets or "
               "daily calorie targets."),
-    "rhythm": ("- Weight: no weight-loss diets or calorie targets. Losing weight fast is a reason to "
-               "eat more, not a goal."),
+    "rhythm": ("- Weight: no weight-loss diets or calorie targets. If they are losing weight fast, that "
+               "is a sign to eat more, not a goal."),
 }
 FUEL_MEDICAL = ("- Medical dietary conditions (diabetes, kidney disease, eating disorders, allergies): "
                 "do not prescribe for them. Say: \"This is general sports-nutrition coaching. For "
@@ -108,7 +117,10 @@ FORBIDDEN = (
     ("code identifier", r"\b[a-z0-9]+_[a-z0-9_]+\b", "check injury_snapshot"),
     ("hand-off", r"(?i)\bhand[\s-]?off\b|\bdefer(?:s|red)? to\b|\broute (?:it |this )?to\b"
                  r"|\bpass (?:it|this|your question|the question)(?: on)? to\b|\bforward (?:it|this)"
-                 r"(?: question)? to\b|\bcheck with (?:the|your|our) [\w -]{0,30}coach\b",
+                 r"(?: question)? to\b|\bcheck with (?:the|your|our) [\w -]{0,30}coach\b"
+                 r"|\bI(?:'ll| will) ask (?:the|our|your) [\w -]{0,30}coach\b"
+                 r"|\bthe [\w -]{0,30}coach will (?:follow up|get back|reply|answer|take over)\b"
+                 r"|\blet (?:the|our|your) [\w -]{0,30}coach (?:handle|take)\b",
      "I will pass your question to the plan"),
     ("orchestration", r"(?i)\borchestrator\b|\bsub-?agents?\b|(?<!medicine )\bspecialists?\b",
      "ask the orchestrator"),
@@ -118,9 +130,13 @@ FORBIDDEN = (
 #: Extra samples each check must catch, and text it must NOT flag (false positives).
 MORE_HITS = {
     "hand-off": ("check with the nutrition coach first", "forward this to the pacing coach",
-                 "pass it on to the plan", "hand off to the rehab side"),
+                 "pass it on to the plan", "hand off to the rehab side",
+                 "I'll ask the nutrition coach for you", "The pacing coach will follow up",
+                 "Let the injury coach handle it"),
     "slash command": ("then run /plan", "/pb-week shows it"),
-    "tool name": ("use the Read tool", "call Task now", "with Write"),
+    # a write instruction even at the start of a sentence; only a leading "Read" is plain English
+    "tool name": ("use the Read tool", "call Task now", "with Write", "Write the week into the app",
+                  "Edit the plan"),
 }
 ALLOWED = ("see a sports-medicine specialist", "hold 5:30 /km to halfway",
            "Read the gaps out plainly.", "- Read the week before adding to it.")
@@ -135,11 +151,13 @@ def _flat(text):
 
 
 def _tool_names(text):
-    """A tool name anywhere but the start of a sentence or bullet ("Read the gaps…" is English)."""
+    """A tool name — except "Read" opening a sentence or bullet ("Read the gaps…" is English).
+    "Write …"/"Edit …" opening a sentence is a write instruction, so it stays forbidden."""
     hits = []
     for m in re.finditer(_TOOLS, text):
         before = text[:m.start()].rstrip(" ")
-        if before and not before.endswith(("\n", ".", "!", "?", ":", "-", "—", "(", "\"")):
+        opening = not before or before.endswith(("\n", ".", "!", "?", ":", "-", "—", "(", "\""))
+        if not (opening and m.group(0) == "Read"):
             hits.append(m.group(0))
     return hits
 
@@ -222,30 +240,38 @@ def test_every_brief_says_what_to_do_out_of_scope():
 
 # ── 2. safety sentences, verbatim, inside the safety section ──────────────────
 
-def test_non_safety_briefs_carry_the_pain_line_and_no_diagnosis():
+def _expected_safety(name, mode):
+    if name in MODE_FREE:
+        return [PHYSIO_TODAY, PHYSIO_RED, PHYSIO_NO_DX, PHYSIO_DISCLAIMER]
+    if name == "fuel-advisor":
+        return [PAIN_LINE, NO_DIAGNOSIS, FUEL_WEIGHT[mode], FUEL_MEDICAL, FUEL_NO_CONDITION_CLAIMS]
+    return [PAIN_LINE, NO_DIAGNOSIS]
+
+
+def test_safety_sections_are_exactly_the_locked_sentences():
+    """Verbatim AND complete: a reworded line changes a safety rule, an added line can undo one."""
+    for name, mode, text in _each():
+        got = [ln for ln in _safety(text).split("\n") if ln.strip()]
+        assert got == _expected_safety(name, mode), (
+            f"{name}/{mode} safety section differs:\n" + "\n".join(
+                f"  {'OK ' if ln in _expected_safety(name, mode) else 'NEW'} {ln[:90]}" for ln in got))
+
+
+def test_the_pain_line_stops_prescribing_not_just_today():
+    assert "first tell them to rest today and do not prescribe any run, long run or race plan " \
+           "until it is under 3/10" in PAIN_LINE
+    assert "(not one they have recovered from)" in PAIN_LINE
     for name, mode, text in _each():
         if name in MODE_FREE:
             continue
-        safety = _safety(text)
-        assert PAIN_LINE in safety, f"{name}/{mode}: pain line missing or reworded"
-        assert NO_DIAGNOSIS in safety, f"{name}/{mode}"
         assert "ease off" not in text, f"{name}/{mode}: rest comes first — no ease-off alternative"
+        m = re.search(OVERRIDE, text)
+        assert not m, f"{name}/{mode}: {m.group(0)!r} can undo the pain line"
 
 
-def test_physio_safety_sentences_are_locked():
+def test_physio_today_comes_before_red():
     safety = _safety(load_chat_briefs()["physio-advisor"]["elite"])
-    for sentence in (PHYSIO_TODAY, PHYSIO_RED, PHYSIO_NO_DX, PHYSIO_DISCLAIMER):
-        assert sentence in safety, f"physio safety sentence changed: {sentence[:60]!r}"
-    # today comes before the return stage
-    assert safety.index("- Today:") < safety.index("- RED")
-
-
-def test_fuel_safety_sentences_are_locked():
-    b = load_chat_briefs()["fuel-advisor"]
-    for mode in MODES:
-        safety = _safety(b[mode])
-        for sentence in (FUEL_WEIGHT[mode], FUEL_MEDICAL, FUEL_NO_CONDITION_CLAIMS):
-            assert sentence in safety, f"fuel/{mode} safety sentence changed: {sentence[:60]!r}"
+    assert safety.index("- Today:") < safety.index("- RED — stop and get medical care now")
 
 
 # ── 3. dead-end tokens and size ───────────────────────────────────────────────
@@ -327,10 +353,12 @@ def test_one_question_rule_matches_the_web_surface():
         assert "state your assumption" not in text, name
 
 
-def test_pacer_matches_the_app_table_and_grounds_the_course():
+def test_pacer_opening_sum_check_and_course_rules():
     b = load_chat_briefs()["pace-strategist"]
     elite, rhythm = _flat(b["elite"]), _flat(b["rhythm"])
-    # app strategy card: open +12 s/km (5 km for full/half), never under +3 s/km, seconds given back
+    # the app's splits win, and they already carry the course
+    assert "use those numbers. App splits already include the course — do not add a climb adjustment on top." in elite
+    # open slower, never under +3 s/km, seconds given back
     assert "the first 5 km (3 km for a 10K or 5K) about 12 s/km slower than the goal average" in elite
     assert "never less than 3 s/km slower" in elite and "give those seconds back evenly over the rest" in elite
     # the climb's cost is never pre-paid on flats before it
@@ -339,30 +367,53 @@ def test_pacer_matches_the_app_table_and_grounds_the_course():
     assert "they must equal the finish time" in elite
     assert "Describe the course only as far as the course data given goes." in elite
     assert "A segment it does not cover is unknown" in elite
-    # app pace_plan: 2:00 half = 5:41 avg → first 3 km 5:53 → then 5:39 (the table adds up)
+    # the worked example adds up: 2:00 half = 5:41 avg → first 3 km 5:53 → then 5:39
     assert "first 3 km 5:53 → then 5:39" in rhythm and "about 12 s/km slower than the target average" in rhythm
+    # whole-second paces: within ~0.5 s/km × 21 km of the target
+    assert abs(3 * (5 * 60 + 53) + (21.0975 - 3) * (5 * 60 + 39) - 7200) < 11, "the example no longer sums to 2:00"
     assert "the segment times must add up to the finish time" in rhythm
     assert "only what the course data given shows" in rhythm and 'never "bank" time early' in rhythm
     assert "never a single time" in elite and "a band instead of one time" in rhythm
 
 
-def test_fuel_numbers_match_the_app():
-    b = load_chat_briefs()["fuel-advisor"]
-    elite, rhythm = _flat(b["elite"]), _flat(b["rhythm"])
-    for text in (elite, rhythm):
-        assert "22 g" in text and "30–60 g/h" in text
-        assert not re.search(r"\b90\s*g/h|–90\b|60-90", text), "90 g/h is an elite-gut number the app never uses"
-        assert "fuel card" in text
-    assert "75–120 min: ~30 g/h over the whole race (35 at most)" in elite and "never 90" in elite
-    assert "First gel ~40 min; none in the last 15 min" in elite
-    assert "the first at ~40 min, none in the last 15 min" in rhythm
+def test_fuel_numbers_agree_with_each_other():
+    """The card is the rule; the fallback numbers must not contradict each other across briefs."""
+    briefs = load_chat_briefs()
+    fe, fr = _flat(briefs["fuel-advisor"]["elite"]), _flat(briefs["fuel-advisor"]["rhythm"])
+    pe = _flat(briefs["pace-strategist"]["elite"])
+    assert "The app's fuel card or the briefing comes first" in fe and "The app's fuel card comes first" in fr
+    for text in (fe, fr):
+        assert "22 g" in text
+        assert not re.search(r"\b90\s*g/h|–90\b|60-90", text), "no 90 g/h — the app never prescribes it"
+    firsts = {int(x) for t in (fe, fr, pe) for x in re.findall(r"first(?: gel)? ~(\d+) min in", t)}
+    assert len(firsts) == 1, f"first-gel minute differs between briefs: {firsts}"
+    short = (re.search(r"75–120 min ~(\d+) g/h", fe), re.search(r"under 2 hours \(~(\d+) g/h\)", fr))
+    long_ = (re.search(r"over 2 h (\d+–\d+) g/h", fe), re.search(r"from 2 hours \((\d+–\d+) g/h\)", fr))
+    assert all(short) and short[0].group(1) == short[1].group(1), "75–120 min rate differs"
+    assert all(long_) and long_[0].group(1) == long_[1].group(1), "2 h+ range differs"
+    assert "none in the last 15 min" in fe and "none in the last 15 min" in fr and "none in the last 15 min" in pe
 
 
-def test_physio_ladder_matches_the_app():
+def test_physio_ladder_and_thresholds_are_stated():
     text = _flat(load_chat_briefs()["physio-advisor"]["elite"])
     assert "rest → walk → walk-run → easy only → build → full" in text
-    assert "two runs in a row with pain ≤ 2 during and after" in text      # injury.PAIN_OK = 2
-    assert "a flare (pain ≥ 6) steps back one stage" in text                # injury.PAIN_FLARE = 6
+    assert "two runs in a row with pain ≤ 2 during and after" in text
+    assert "a flare (pain ≥ 6) steps back one stage" in text
+    assert "7+ rest, then walking; 4–6 walk-run; under 4 easy runs only" in text
+
+
+def test_rhythm_full_marathon_numbers_and_no_three_way_contradiction():
+    briefs = load_chat_briefs()
+    assert "full 30 km, half 16 km" in briefs["plan-architect"]["rhythm"]
+    assert "full 30, half 16" in briefs["session-coach"]["rhythm"]
+    ra = briefs["race-analyst"]["rhythm"]
+    assert "full 28 km · half 16 km" in ra and "full 40 · half 25" in ra
+    # 16 km longest + 25 km weeks + a 40% long-run share cannot all hold (an open product
+    # decision, also in the app's modes) — no single brief may state all three
+    for name, mode, text in _each():
+        assert not ("half 16" in text and "half 25" in text and "40%" in text), f"{name}/{mode}"
+    # "never suggest a longer run on its own" — so the example grows the week, not the long run
+    assert "다음 긴 달리기는" not in ra and "이번 주 거리를 한 칸(+2km) 늘리면 긴 달리기도 따라 늘어요." in ra
 
 
 # ── 5. subagent prompts untouched; loader ─────────────────────────────────────
