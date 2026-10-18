@@ -7,6 +7,7 @@ build time, making installed wheels self-contained:
 
   ompb_core/_bundled/{scripts,templates}   — the deterministic toolkit
   apps/coach/_bundled/{CLAUDE.md,agents}    — the coach's routing brain + specialists
+  apps/coach/_bundled/chat_briefs           — condensed chat copies of the specialists
 
 The copies are git-ignored (the repo root stays the one source of truth); the
 resolvers in ompb_core/core.py and apps/coach/_assets.py prefer the repo layout first,
@@ -40,6 +41,7 @@ class build_py_bundled(build_py):
             _copytree(ROOT / sub, CORE_BUNDLE / sub)
         # apps.coach — routing brain + agent definitions
         _copytree(ROOT / "agents", COACH_BUNDLE / "agents")
+        _copytree(ROOT / "chat_briefs", COACH_BUNDLE / "chat_briefs")
         claude_md = ROOT / "CLAUDE.md"
         if claude_md.is_file():
             COACH_BUNDLE.mkdir(parents=True, exist_ok=True)

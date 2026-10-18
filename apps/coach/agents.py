@@ -15,7 +15,6 @@ from typing import Dict, Tuple
 from claude_agent_sdk import AgentDefinition
 
 from apps.coach._assets import agents_dir as _agents_dir
-from apps.coach.chat_briefs import strip_chat_briefs
 
 AGENTS_DIR = _agents_dir()  # repo agents/ (dev) or the bundled copy (wheel)
 
@@ -44,7 +43,7 @@ def load_agents(agents_dir: Path = AGENTS_DIR) -> Dict[str, AgentDefinition]:
         disallowed = [t.strip() for t in fm.get("disallowedTools", "").split(",") if t.strip()]
         agents[name] = AgentDefinition(
             description=fm.get("description", name),
-            prompt=strip_chat_briefs(body),  # the chat copies are not part of the subagent
+            prompt=body,
             model=fm.get("model"),  # "opus" | "sonnet" | "haiku" | None (inherit)
             disallowedTools=disallowed or None,
         )
