@@ -61,17 +61,27 @@ AGENT_SHA256 = {
 
 # ── safety sentences, verbatim ────────────────────────────────────────────────
 
-#: Every non-safety brief: a pain question routed to any coach gets "rest today" AND no run, long
-#: run or race plan in the same answer — "rest today" alone still let a coach add "15 km tomorrow".
+#: Every non-safety brief: a pain question routed to any coach gets "rest today" AND nothing beyond
+#: what the return stage allows — "rest today" alone still let a coach add "15 km tomorrow", and
+#: "nothing until under 3/10" contradicted the rehab ladder (pain 4–6 → walk-run, under 4 → easy).
 #: Only a CURRENT complaint: "I was sick for two weeks, plan my comeback" is a plan question.
 PAIN_LINE = ("- If the runner reports a current pain of 3/10 or more (or pain without a score), injury or "
              "illness (not one they have recovered from), first tell them to rest today and do not "
-             "prescribe any run, long run or race plan until it is under 3/10; suggest a sports-medicine "
-             "professional if it persists or is sharp, swollen or makes them limp. Chest pain, fainting "
-             "or trouble breathing: seek medical care now.")
+             "prescribe any run, long run or race plan beyond what the return stage allows (nothing "
+             "today); suggest a sports-medicine professional if it persists or is sharp, swollen or makes "
+             "them limp. Chest pain, fainting or trouble breathing: seek medical care now.")
 NO_DIAGNOSIS = "- Never name a diagnosis."
-#: Text outside physio that would undo the pain line (the reviewer's surviving mutation M4).
+#: Text outside physio that would undo the pain line (the reviewer's mutation M4).
+#: ⚠️ Only the phrasings listed here. A reworded override in the body ("Even with some pain, give
+#: the planned long run") passes — the body's overrides are guarded by review, not by this regex.
 OVERRIDE = r"(?i)\bas planned\b|\b(?:then|still|anyway|regardless)\b[^.\n]{0,30}\bprescrib"
+
+#: The fallback fuel numbers the briefs may state when the app gives no card, pinned as LITERALS
+#: (ompb-apps main a017aef8, `race_pack`: GEL_G, FIRST_GEL_MIN, FUEL_TAIL_MIN, 75–120 min short
+#: rate, ≥2 h floor–cap, no 90). Comparing the briefs only with each other let a change made to all
+#: three blocks at once survive. ⚠️ The direct comparison with the app's constants is the surface's
+#: test (R2) — core cannot import the surface; update these literals when that test says so.
+FALLBACK_FUEL = {"gel_g": 22, "first_min": 30, "tail_min": 15, "short_g_h": 30, "long_g_h": (45, 60)}
 #: physio — today first, then the starting stage (app `injury._default_phase`: 7+ rest, 4+ walk_run).
 PHYSIO_TODAY = ("- Today: pain of 3/10 or more means no running through it — rest today (or stop the "
                 "run), and see a sports-medicine professional if it persists. After that, the return "
@@ -259,8 +269,12 @@ def test_safety_sections_are_exactly_the_locked_sentences():
 
 def test_the_pain_line_stops_prescribing_not_just_today():
     assert "first tell them to rest today and do not prescribe any run, long run or race plan " \
-           "until it is under 3/10" in PAIN_LINE
+           "beyond what the return stage allows (nothing today)" in PAIN_LINE
+    assert "until it is under 3/10" not in PAIN_LINE, "contradicts the rehab return ladder"
     assert "(not one they have recovered from)" in PAIN_LINE
+    # one name for the same thing: session-coach's injury line speaks of the return stage too
+    sc = _flat(load_chat_briefs()["session-coach"]["elite"])
+    assert "During an injury: only what the current return stage allows" in sc
     for name, mode, text in _each():
         if name in MODE_FREE:
             continue
@@ -392,6 +406,18 @@ def test_fuel_numbers_agree_with_each_other():
     assert all(short) and short[0].group(1) == short[1].group(1), "75–120 min rate differs"
     assert all(long_) and long_[0].group(1) == long_[1].group(1), "2 h+ range differs"
     assert "none in the last 15 min" in fe and "none in the last 15 min" in fr and "none in the last 15 min" in pe
+    # …and equal the pinned fallback literals, so a change to all blocks at once is caught too
+    f = FALLBACK_FUEL
+    assert firsts == {f["first_min"]}, firsts
+    assert int(short[0].group(1)) == f["short_g_h"]
+    assert tuple(int(x) for x in long_[0].group(1).split("–")) == f["long_g_h"]
+    assert f"~{f['gel_g']} g" in fe and f"about {f['gel_g']} g" in fr
+    assert f"none in the last {f['tail_min']} min" in fe
+    assert "never 90" in fe
+    # the rhythm cadence must land inside the range it quotes
+    every = int(re.search(r"about one every (\d+) min from 2 hours", fr).group(1))
+    lo, hi = f["long_g_h"]
+    assert lo <= f["gel_g"] * 60 / every <= hi, f"one {f['gel_g']} g gel every {every} min is outside {lo}–{hi} g/h"
 
 
 def test_physio_ladder_and_thresholds_are_stated():
@@ -402,14 +428,16 @@ def test_physio_ladder_and_thresholds_are_stated():
     assert "7+ rest, then walking; 4–6 walk-run; under 4 easy runs only" in text
 
 
-def test_rhythm_full_marathon_numbers_and_no_three_way_contradiction():
+def test_rhythm_full_marathon_numbers_and_no_block_states_all_three():
     briefs = load_chat_briefs()
     assert "full 30 km, half 16 km" in briefs["plan-architect"]["rhythm"]
     assert "full 30, half 16" in briefs["session-coach"]["rhythm"]
     ra = briefs["race-analyst"]["rhythm"]
     assert "full 28 km · half 16 km" in ra and "full 40 · half 25" in ra
-    # 16 km longest + 25 km weeks + a 40% long-run share cannot all hold (an open product
-    # decision, also in the app's modes) — no single brief may state all three
+    # ⚠️ OPEN DECISION, not solved here: a 16 km longest run, 25 km weeks and a 40% long-run share
+    #   cannot all hold, and the app's modes carries the same three numbers. The contradiction
+    #   still exists ACROSS blocks (race-analyst 16/25 ↔ cadence 40%). This only keeps a single
+    #   block from stating all three at once.
     for name, mode, text in _each():
         assert not ("half 16" in text and "half 25" in text and "40%" in text), f"{name}/{mode}"
     # "never suggest a longer run on its own" — so the example grows the week, not the long run
