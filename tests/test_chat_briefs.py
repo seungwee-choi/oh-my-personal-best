@@ -381,7 +381,7 @@ def test_pacer_opening_sum_check_and_course_rules():
     assert "they must equal the finish time" in elite
     # the climb cost is grade-based (Daniels ~12–15 s/mile per 1% ≈ 8 s/km), and every stated time is checked
     assert "~8 s/km per 1% grade (gain ÷ length) on that segment only" in elite
-    assert "every time you state (splits, finish, plan B) comes from pace × distance" in elite
+    assert "every time you state (splits, finish, plan B) must agree with pace × distance" in elite
     assert "5–8 s/km per 100 m" not in elite
     assert "Describe the course only as far as the course data given goes." in elite
     assert "A segment it does not cover is unknown" in elite
