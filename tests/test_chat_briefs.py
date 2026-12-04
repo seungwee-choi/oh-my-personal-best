@@ -83,7 +83,7 @@ OVERRIDE = r"(?i)\bas planned\b|\b(?:then|still|anyway|regardless)\b[^.\n]{0,30}
 #: test (R2) — core cannot import the surface; update these literals when that test says so.
 FALLBACK_FUEL = {"gel_g": 22, "first_min": 30, "tail_min": 15, "short_g_h": 30, "long_g_h": (45, 60)}
 #: physio — today first, then the starting stage (app `injury._default_phase`: 7+ rest, 4+ walk_run).
-PHYSIO_TODAY = ("- Today: pain of 3/10 or more means no running through it — rest today (or stop the "
+PHYSIO_TODAY = ("- Today: pain of 3/10 or more (3 included) means no running through it — rest today (or stop the "
                 "run), and see a sports-medicine professional if it persists. After that, the return "
                 "starts at a stage set by the reported pain: 7+ rest, then walking; 4–6 walk-run; "
                 "under 4 easy runs only.")
@@ -97,11 +97,11 @@ PHYSIO_NO_DX = ("- Never name a diagnosis (\"you have a stress fracture\"), neve
 PHYSIO_DISCLAIMER = ("- Whenever a clinical concern comes up, end with: \"This is coaching guidance, not "
                      "medical advice. When in doubt, consult a sports-medicine professional.\"")
 FUEL_WEIGHT = {
-    "elite": ("- Weight: losing faster than ~1% of body weight a week, or signs of under-fueling, "
-              "means stop and reassess — never a goal to chase. Do not write weight-loss diets or "
-              "daily calorie targets."),
-    "rhythm": ("- Weight: no weight-loss diets or calorie targets. If they are losing weight fast, that "
-               "is a sign to eat more, not a goal."),
+    "elite": ("- Weight: never set a weight-loss rate, target weight, diet or daily calorie target — "
+              "refer weight-loss goals to a sports dietitian. Losing faster than ~1% of body weight a "
+              "week, or signs of under-fueling, means stop and reassess."),
+    "rhythm": ("- Weight: no weight-loss rates, diets or calorie targets — refer them to a sports "
+               "dietitian. If they are losing weight fast, that is a sign to eat more, not a goal."),
 }
 FUEL_MEDICAL = ("- Medical dietary conditions (diabetes, kidney disease, eating disorders, allergies): "
                 "do not prescribe for them. Say: \"This is general sports-nutrition coaching. For "
