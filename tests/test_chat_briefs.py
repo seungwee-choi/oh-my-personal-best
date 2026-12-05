@@ -394,6 +394,9 @@ def test_pacer_opening_sum_check_and_course_rules():
     assert "the segment times must add up to the finish time" in rhythm
     assert "only what the course data given shows" in rhythm and 'never "bank" time early' in rhythm
     assert "never a single time" in elite and "a band instead of one time" in rhythm
+    # dev 2026-12-06 pac-01: said "no races" without looking (score 2) — predictions start from a log look-up
+    assert "first look up recent races and time trials with the log tool" in elite
+    assert "never say there are none without looking" in elite
 
 
 def test_fuel_numbers_agree_with_each_other():
