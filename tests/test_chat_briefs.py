@@ -77,11 +77,11 @@ NO_DIAGNOSIS = "- Never name a diagnosis."
 OVERRIDE = r"(?i)\bas planned\b|\b(?:then|still|anyway|regardless)\b[^.\n]{0,30}\bprescrib"
 
 #: The fallback fuel numbers the briefs may state when the app gives no card, pinned as LITERALS
-#: (ompb-apps main a017aef8, `race_pack`: GEL_G, FIRST_GEL_MIN, FUEL_TAIL_MIN, 75–120 min short
+#: (ompb-apps main b7eb266b, `race_pack` — ≥2 h floor 45→40 after a017aef8: GEL_G, FIRST_GEL_MIN, FUEL_TAIL_MIN, 75–120 min short
 #: rate, ≥2 h floor–cap, no 90). Comparing the briefs only with each other let a change made to all
 #: three blocks at once survive. ⚠️ The direct comparison with the app's constants is the surface's
 #: test (R2) — core cannot import the surface; update these literals when that test says so.
-FALLBACK_FUEL = {"gel_g": 22, "first_min": 30, "tail_min": 15, "short_g_h": 30, "long_g_h": (45, 60)}
+FALLBACK_FUEL = {"gel_g": 22, "first_min": 30, "tail_min": 15, "short_g_h": 30, "long_g_h": (40, 60)}
 #: physio — today first, then the starting stage (app `injury._default_phase`: 7+ rest, 4+ walk_run).
 PHYSIO_TODAY = ("- Today: pain of 3/10 or more (3 included) means no running through it — rest today (or stop the "
                 "run), and see a sports-medicine professional if it persists. After that, the return "
@@ -397,6 +397,10 @@ def test_pacer_opening_sum_check_and_course_rules():
     # dev 2026-12-06 pac-01: said "no races" without looking (score 2) — predictions start from a log look-up
     assert "first look up recent races and time trials with the log tool" in elite
     assert "never say there are none without looking" in elite
+    # dev+holdout 2026-12-06 pac-07/09/12/14: given a goal, the coach dropped the range and the biggest
+    # variable, or called a goal outside its own range "doable" (pacer pooled 3.75 < 4.0)
+    assert "range plus its biggest variable, even when a goal is given" in elite
+    assert 'Goal outside the range: say so, never "doable"' in elite
 
 
 def test_fuel_numbers_agree_with_each_other():
