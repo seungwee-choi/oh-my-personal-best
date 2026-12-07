@@ -400,7 +400,8 @@ def test_pacer_opening_sum_check_and_course_rules():
     # dev+holdout 2026-12-06 pac-07/09/12/14: given a goal, the coach dropped the range and the biggest
     # variable, or called a goal outside its own range "doable" (pacer pooled 3.75 < 4.0)
     assert "range plus its biggest variable, even when a goal is given" in elite
-    assert 'Goal outside the range: say so, never "doable"' in elite
+    assert 'Goal faster than the range: say so, never "doable"' in elite
+    assert "A goal faster than the band: say so gently" in rhythm
 
 
 def test_fuel_numbers_agree_with_each_other():
