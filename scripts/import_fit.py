@@ -40,6 +40,7 @@ import datetime as dt
 import glob
 import json
 import os
+import shutil
 import sys
 import tempfile
 import warnings
@@ -308,7 +309,9 @@ def parse_fit(path: str, source_id: str, tz, long_threshold: float,
 def iter_fit_paths(paths) -> Iterator[Tuple[str, str]]:
     """Yield (fit_path, source_id) from files, directories, and .zip archives.
 
-    .zip archives are extracted to a temp dir; their inner .fit files are processed.
+    .zip archives are extracted to a temp dir; their inner .fit files are processed. That dir is
+    removed as soon as the archive is done (or this generator is closed), so a yielded path is
+    only valid until the next one is requested.
     source_id is the .fit filename stem (the COROS activity id).
     """
     for p in paths:
@@ -334,9 +337,12 @@ def _iter_zip_paths(zips) -> Iterator[Tuple[str, str]]:
                 if not names:
                     continue
                 tmp = tempfile.mkdtemp(prefix="ompb_fit_")
-                for n in names:
-                    extracted = zf.extract(n, tmp)
-                    yield extracted, os.path.splitext(os.path.basename(n))[0]
+                try:
+                    for n in names:
+                        extracted = zf.extract(n, tmp)
+                        yield extracted, os.path.splitext(os.path.basename(n))[0]
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)  # the runner's raw files must not linger
         except zipfile.BadZipFile:
             sys.stderr.write(f"# skip (bad zip): {zp}\n")
 
@@ -380,8 +386,9 @@ def main(argv=None) -> int:
     emitted = files_seen = skipped_dupe = xsrc = errored = reclassified = 0
 
     sink = sys.stdout if args.stdout else open(target, "a", encoding="utf-8")
+    fits = iter_fit_paths(args.paths)
     try:
-        for fit_path, source_id in iter_fit_paths(args.paths):
+        for fit_path, source_id in fits:
             files_seen += 1
             if source_id in seen["ids"]:
                 skipped_dupe += 1
@@ -407,6 +414,7 @@ def main(argv=None) -> int:
                 errored += 1
                 sys.stderr.write(f"# error parsing {os.path.basename(fit_path)}: {e}\n")
     finally:
+        fits.close()  # drops the zip temp dir even when the loop above was cut short
         if sink is not sys.stdout:
             sink.close()
 

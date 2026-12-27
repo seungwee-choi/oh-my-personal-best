@@ -12,10 +12,15 @@ fitdecode field-name or value-type change surfaces here instead of passing on a 
 
 Run: `python3 tests/test_import_fit.py`  (needs fitdecode; otherwise stdlib only.)
 """
+import contextlib
+import io
+import json
 import os
+import shutil
 import struct
 import sys
 import tempfile
+import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import import_fit as imp  # noqa: E402
@@ -254,6 +259,114 @@ def test_utc_iso_converts_a_non_utc_datetime_to_utc():
     kst = dt.timezone(dt.timedelta(hours=9))
     aware = dt.datetime(2026, 5, 29, 5, 26, 40, tzinfo=kst)
     assert imp._utc_iso(aware) == "2026-05-28T20:26:40Z"
+
+
+# ---------------------------------------------------------------------------
+# .zip temp dirs: the extracted activity files must not outlive the import
+# ---------------------------------------------------------------------------
+
+def _fit_bytes(epoch):
+    path, _ = build_fit_file(epoch)
+    with open(path, "rb") as fh:
+        blob = fh.read()
+    shutil.rmtree(os.path.dirname(path))
+    return blob
+
+
+def _zip(path, members):
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, blob in members:
+            zf.writestr(name, blob)
+    return path
+
+
+@contextlib.contextmanager
+def _sandbox():
+    """(work dir, temp root the importer extracts into). Nothing may be left in the latter."""
+    old = tempfile.tempdir
+    with tempfile.TemporaryDirectory(prefix="ompb_test_zip_") as work:
+        root = os.path.join(work, "tmp")
+        os.mkdir(root)
+        tempfile.tempdir = root
+        try:
+            yield work, root
+        finally:
+            tempfile.tempdir = old
+
+
+def _import(path, work):
+    """Run the importer for real; return the source_ids it logged."""
+    home = os.path.join(work, "home")
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert imp.main([path, "--home", home, "--tz", "UTC"]) == 0
+    with open(ompb_env.log_path(home), encoding="utf-8") as fh:
+        return [json.loads(line)["source_id"] for line in fh]
+
+
+def test_zip_import_logs_every_run_and_leaves_no_temp_dir():
+    with _sandbox() as (work, root):
+        zp = _zip(os.path.join(work, "a.zip"),
+                  [("run1.fit", _fit_bytes(EPOCH)), ("sub/run2.fit", _fit_bytes(EPOCH + 86400))])
+        assert _import(zp, work) == ["run1", "run2"]
+        assert os.listdir(root) == []
+
+
+def test_zip_with_a_broken_fit_keeps_the_rest_and_leaves_no_temp_dir():
+    with _sandbox() as (work, root):
+        zp = _zip(os.path.join(work, "a.zip"),
+                  [("bad.fit", b"not a fit file"), ("good.fit", _fit_bytes(EPOCH))])
+        assert _import(zp, work) == ["good"]
+        assert os.listdir(root) == []
+
+
+def test_zip_with_a_corrupt_member_leaves_no_temp_dir():
+    # The archive opens and the first run is read, then extracting the second fails its CRC.
+    with _sandbox() as (work, root):
+        second = _fit_bytes(EPOCH + 86400)
+        zp = _zip(os.path.join(work, "a.zip"), [("run1.fit", _fit_bytes(EPOCH)), ("run2.fit", second)])
+        with open(zp, "rb") as fh:
+            raw = fh.read()
+        assert raw.count(second) == 1
+        with open(zp, "wb") as fh:
+            fh.write(raw.replace(second, second[:-1] + bytes([second[-1] ^ 0xFF])))
+        assert _import(zp, work) == ["run1"]
+        assert os.listdir(root) == []
+
+
+def test_directory_of_zips_leaves_no_temp_dir():
+    # A zip-inside-a-zip export reaches the importer this way: the caller unwraps the outer layer.
+    # Each archive's dir is gone before the next one is opened, so they never pile up.
+    with _sandbox() as (work, root):
+        exports = os.path.join(work, "exports")
+        os.mkdir(exports)
+        for i in range(3):
+            _zip(os.path.join(exports, f"part{i}.zip"), [(f"run{i}.fit", _fit_bytes(EPOCH + i * 86400))])
+        for path, _ in imp.iter_fit_paths([exports]):
+            assert os.path.exists(path)
+            assert len(os.listdir(root)) == 1
+        assert _import(exports, work) == ["run0", "run1", "run2"]
+        assert os.listdir(root) == []
+
+
+def test_import_that_dies_midway_leaves_no_temp_dir():
+    # Not an Exception, so main() does not swallow it — like Ctrl-C between two activities.
+    with _sandbox() as (work, root):
+        zp = _zip(os.path.join(work, "a.zip"), [("run1.fit", _fit_bytes(EPOCH))])
+        real = imp.parse_fit
+
+        def boom(*_a, **_k):
+            assert os.listdir(root)               # the dir exists at the moment it dies
+            raise KeyboardInterrupt
+
+        imp.parse_fit = boom
+        try:
+            _import(zp, work)
+        except KeyboardInterrupt:
+            assert os.listdir(root) == []         # checked while the traceback is still alive
+        else:
+            raise AssertionError("expected KeyboardInterrupt")
+        finally:
+            imp.parse_fit = real
 
 
 if __name__ == "__main__":
